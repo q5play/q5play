@@ -9834,7 +9834,8 @@ async function q5playPreSetup(q) {
 	$._q5playDraw = () => {
 		$.scale(meterSize);
 
-		let ta = $.textAlign();
+		let ta = $.textAlign(),
+			ts = $.textSize();
 		$.textAlign($.CENTER, $.CENTER);
 
 		let ogFill = $._getFillIdx(),
@@ -10011,6 +10012,7 @@ async function q5playPreSetup(q) {
 		$._setStrokeIdx(ogStroke);
 		$._setStrokeWeight(ogSW);
 		if (ta) $.textAlign(ta.horizontal, ta.vertical);
+		if (ts) $.textSize(ts);
 	};
 
 	// p5 won't run the draw loop unless a draw function is defined
