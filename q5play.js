@@ -12,12 +12,12 @@
  *       |__/          |__/                     \______/
  *
  * @package q5play
- * @version 4.6
+ * @version 4.7
  * @author quinton-ashley
  * @website https://q5play.org
  */
 
-let q5play_version = '4.6';
+let q5play_version = '4.7';
 
 if (typeof globalThis.Q5 == 'undefined' && typeof globalThis.p5 == 'undefined') {
 	throw new Error('q5play requires q5 to be loaded first. Visit https://q5js.org to learn more.');
@@ -93,6 +93,9 @@ async function q5playPreSetup(q) {
 		b2World_SetGravity,
 		b2World_Explode,
 		b2World_SetContactRecycleDistance,
+		b2Scratch_GetPointer,
+		b2Heap_GetPageCount,
+		b2Heap_RefreshViews,
 
 		/* Explosion */
 		b2DefaultExplosionDef,
@@ -130,7 +133,8 @@ async function q5playPreSetup(q) {
 		b2Shape_EnableContactEvents,
 		b2Shape_EnableSensorEvents,
 		b2Shape_EnableHitEvents,
-		b2Shape_ApplyWind,
+		b2Shape_ApplyWindFrom,
+		b2Shape_ApplyBuoyancyFrom,
 		b2Shape_GetCircle,
 		b2Shape_SetCircle,
 		b2Shape_GetCapsule,
@@ -160,9 +164,12 @@ async function q5playPreSetup(q) {
 		b2DestroyBody,
 		b2Body_GetPointer,
 		b2Body_GetPosition,
+		b2Body_GetPositionInto,
 		b2Body_GetRotation,
+		b2Body_GetRotationInto,
 		b2Body_GetTransform,
 		b2Body_SetTransform,
+		b2Body_SetTransformXY,
 		b2Body_SetTargetTransform,
 		b2Body_GetLocalPoint,
 		b2Body_GetWorldPoint,
@@ -173,12 +180,11 @@ async function q5playPreSetup(q) {
 		b2Body_GetMassData,
 		b2Body_GetLocalCenter,
 		b2Body_UpdateMassFromShapes,
-		b2Body_GetLinearVelocity,
-		b2Body_SetLinearVelocity,
+		b2Body_GetLinearVelocityInto,
 		b2Body_GetAngularVelocity,
 		b2Body_SetAngularVelocity,
-		b2Body_ApplyForce,
-		b2Body_ApplyForceToCenter,
+		b2Body_ApplyForceFrom,
+		b2Body_ApplyForceToCenterFrom,
 		b2Body_ApplyTorque,
 		b2Body_GetLinearDamping,
 		b2Body_SetLinearDamping,
@@ -199,9 +205,9 @@ async function q5playPreSetup(q) {
 		b2Body_SetBullet,
 		b2Body_ComputeBounds,
 		b2Body_GetWorld,
-		b2Body_SetMotionLocks,
-
-		b2MotionLocks,
+		b2Body_IsFixedRotation,
+		b2Body_SetFixedRotation,
+		b2Body_SetLinearVelocityFrom,
 
 		/* Joint */
 		b2DefaultWeldJointDef, // glue joint
@@ -235,6 +241,20 @@ async function q5playPreSetup(q) {
 	} = Box2D;
 
 	$.Box2D = Box2D;
+
+	const scratchPtr = b2Scratch_GetPointer();
+	const scratchIndex = scratchPtr >> 3;
+	let scratchHeapPageCount = -1;
+	let scratchF64;
+	const getScratchF64 = () => {
+		const pageCount = b2Heap_GetPageCount();
+		if (pageCount !== scratchHeapPageCount) {
+			b2Heap_RefreshViews();
+			scratchHeapPageCount = pageCount;
+			scratchF64 = new Float64Array(Box2D.HEAPU8.buffer);
+		}
+		return scratchF64;
+	};
 
 	let friendlyRounding = true;
 
@@ -400,8 +420,6 @@ async function q5playPreSetup(q) {
 		NULL_FILTER = new b2QueryFilter(),
 		SCALE_VEC = new b2Vec2(0, 0),
 		TEMP_VEC = new b2Vec2(0, 0),
-		FORCE_VEC = new b2Vec2(0, 0),
-		WIND_VEC = new b2Vec2(0, 0),
 		CAST_TRANSLATION = new b2Vec2(0, 0),
 		TEMP_ROT = new b2Rot();
 	NULL_FILTER.categoryBits = 0xffffffff;
@@ -411,10 +429,6 @@ async function q5playPreSetup(q) {
 
 	// scale to box2d coordinates from q5 coordinates
 	const scaleTo = (x, y) => SCALE_VEC.Set(x / meterSize, y / meterSize);
-	const rotationTo = (angle) => {
-		TEMP_ROT.SetAngle(angle);
-		return TEMP_ROT;
-	};
 
 	// scale from box2d coordinates to q5 coordinates
 	const scaleFrom = (x, y) => ({ x: x * meterSize, y: y * meterSize });
@@ -653,8 +667,12 @@ async function q5playPreSetup(q) {
 		}
 
 		applyWind(strength, angle, drag = 0, lift = 0) {
-			const wind = WIND_VEC.Set(strength * $.cos(angle), strength * $.sin(angle));
-			b2Shape_ApplyWind(this.id, wind, drag, lift, true);
+			const f64 = getScratchF64();
+			f64[scratchIndex] = strength * $.cos(angle);
+			f64[scratchIndex + 1] = strength * $.sin(angle);
+			f64[scratchIndex + 2] = drag;
+			f64[scratchIndex + 3] = lift;
+			b2Shape_ApplyWindFrom(this.id, scratchPtr, true);
 		}
 	};
 
@@ -1160,14 +1178,11 @@ async function q5playPreSetup(q) {
 			this._vel._useCache = true;
 
 			this._syncVel = () => {
-				let v = b2Body_GetLinearVelocity(this.bdID);
-				try {
-					this.vx = v.x;
-					this.vy = v.y;
-					this._velSynced = true;
-				} finally {
-					v.delete();
-				}
+				const f64 = getScratchF64();
+				b2Body_GetLinearVelocityInto(this.bdID, scratchPtr);
+				this.vx = f64[scratchIndex];
+				this.vy = f64[scratchIndex + 1];
+				this._velSynced = true;
 			};
 
 			Object.defineProperties(this._vel, {
@@ -1180,7 +1195,11 @@ async function q5playPreSetup(q) {
 					},
 					set(val) {
 						if (_this._physicsEnabled) {
-							b2Body_SetLinearVelocity(_this.bdID, TEMP_VEC.Set(val, this.y));
+							const y = this.y;
+							const f64 = getScratchF64();
+							f64[scratchIndex] = val;
+							f64[scratchIndex + 1] = y;
+							b2Body_SetLinearVelocityFrom(_this.bdID, scratchPtr);
 						}
 						_this.vx = val;
 						this._magCached = this._directionCached = false;
@@ -1195,7 +1214,11 @@ async function q5playPreSetup(q) {
 					},
 					set(val) {
 						if (_this._physicsEnabled) {
-							b2Body_SetLinearVelocity(_this.bdID, TEMP_VEC.Set(this.x, val));
+							const x = this.x;
+							const f64 = getScratchF64();
+							f64[scratchIndex] = x;
+							f64[scratchIndex + 1] = val;
+							b2Body_SetLinearVelocityFrom(_this.bdID, scratchPtr);
 						}
 						_this.vy = val;
 						this._magCached = this._directionCached = false;
@@ -2478,27 +2501,21 @@ async function q5playPreSetup(q) {
 
 		get rotation() {
 			if (!this._physicsEnabled || !usePhysics) return this._rotation || 0;
-			const rotation = b2Body_GetRotation(this.bdID);
-			try {
-				let val = rotation.GetAngle();
-				if ($._angleMode == DEGREES) val = $.degrees(val);
-				if (friendlyRounding) val = fixRoundAngular(val);
-				return (this._rotation = val);
-			} finally {
-				rotation.delete();
-			}
+			const f64 = getScratchF64();
+			b2Body_GetRotationInto(this.bdID, scratchPtr);
+			let val = Math.atan2(f64[scratchIndex + 1], f64[scratchIndex]);
+			if ($._angleMode == DEGREES) val = $.degrees(val);
+			if (friendlyRounding) val = fixRoundAngular(val);
+			return (this._rotation = val);
 		}
 		set rotation(val) {
 			this._rotation = val;
 
 			if (this._physicsEnabled) {
 				if ($._angleMode == DEGREES) val = (val % 360) * DEGTORAD;
-				const position = b2Body_GetPosition(this.bdID);
-				try {
-					b2Body_SetTransform(this.bdID, position, rotationTo(val));
-				} finally {
-					position.delete();
-				}
+				const f64 = getScratchF64();
+				b2Body_GetPositionInto(this.bdID, scratchPtr);
+				b2Body_SetTransformXY(this.bdID, f64[scratchIndex], f64[scratchIndex + 1], Math.cos(val), Math.sin(val));
 			}
 		}
 
@@ -2511,22 +2528,14 @@ async function q5playPreSetup(q) {
 		}
 
 		get rotationLock() {
+			if (this._physicsEnabled) return b2Body_IsFixedRotation(this.bdID);
 			return this._rotationLock;
 		}
 		set rotationLock(val) {
 			if (this.watch) this.mod[25] = true;
 			this._rotationLock = val;
 			if (!this._physicsEnabled) return;
-
-			const locks = new b2MotionLocks();
-			try {
-				locks.linearX = false;
-				locks.linearY = false;
-				locks.angularZ = val;
-				b2Body_SetMotionLocks(this.bdID, locks);
-			} finally {
-				locks.delete();
-			}
+			b2Body_SetFixedRotation(this.bdID, val);
 		}
 
 		get rotationSpeed() {
@@ -2736,12 +2745,9 @@ async function q5playPreSetup(q) {
 		get x() {
 			let val = this._posX;
 			if (this._hasCapsuleChain) {
-				const position = b2Body_GetPosition(this.bdID);
-				try {
-					val = position.x * meterSize;
-				} finally {
-					position.delete();
-				}
+				const f64 = getScratchF64();
+				b2Body_GetPositionInto(this.bdID, scratchPtr);
+				val = f64[scratchIndex] * meterSize;
 			}
 			return friendlyRounding ? fixRound(val) : val;
 		}
@@ -2750,25 +2756,19 @@ async function q5playPreSetup(q) {
 
 			if (this._physicsEnabled) {
 				b2Body_SetAwake(this.bdID, true);
-				let pos = scaleTo(val, this.y);
-				const rotation = b2Body_GetRotation(this.bdID);
-				try {
-					b2Body_SetTransform(this.bdID, pos, rotation);
-				} finally {
-					rotation.delete();
-				}
+				const y = this.y;
+				const f64 = getScratchF64();
+				b2Body_GetRotationInto(this.bdID, scratchPtr);
+				b2Body_SetTransformXY(this.bdID, val / meterSize, y / meterSize, f64[scratchIndex], f64[scratchIndex + 1]);
 			}
 		}
 
 		get y() {
 			let val = this._posY;
 			if (this._hasCapsuleChain) {
-				const position = b2Body_GetPosition(this.bdID);
-				try {
-					val = position.y * meterSize;
-				} finally {
-					position.delete();
-				}
+				const f64 = getScratchF64();
+				b2Body_GetPositionInto(this.bdID, scratchPtr);
+				val = f64[scratchIndex + 1] * meterSize;
 			}
 			return friendlyRounding ? fixRound(val) : val;
 		}
@@ -2777,13 +2777,10 @@ async function q5playPreSetup(q) {
 
 			if (this._physicsEnabled) {
 				b2Body_SetAwake(this.bdID, true);
-				let pos = scaleTo(this.x, val);
-				const rotation = b2Body_GetRotation(this.bdID);
-				try {
-					b2Body_SetTransform(this.bdID, pos, rotation);
-				} finally {
-					rotation.delete();
-				}
+				const x = this.x;
+				const f64 = getScratchF64();
+				b2Body_GetRotationInto(this.bdID, scratchPtr);
+				b2Body_SetTransformXY(this.bdID, x / meterSize, val / meterSize, f64[scratchIndex], f64[scratchIndex + 1]);
 			}
 		}
 
@@ -2796,12 +2793,9 @@ async function q5playPreSetup(q) {
 			let y = val[1] ?? val.y;
 			if (this._physicsEnabled) {
 				b2Body_SetAwake(this.bdID, true);
-				const rotation = b2Body_GetRotation(this.bdID);
-				try {
-					b2Body_SetTransform(this.bdID, scaleTo(x, y), rotation);
-				} finally {
-					rotation.delete();
-				}
+				const f64 = getScratchF64();
+				b2Body_GetRotationInto(this.bdID, scratchPtr);
+				b2Body_SetTransformXY(this.bdID, x / meterSize, y / meterSize, f64[scratchIndex], f64[scratchIndex + 1]);
 			}
 			this._posX = x;
 			this._posY = y;
@@ -2983,7 +2977,10 @@ async function q5playPreSetup(q) {
 
 		_setVel(x, y) {
 			if (this._physicsEnabled) {
-				b2Body_SetLinearVelocity(this.bdID, TEMP_VEC.Set(x, y));
+				const f64 = getScratchF64();
+				f64[scratchIndex] = x;
+				f64[scratchIndex + 1] = y;
+				b2Body_SetLinearVelocityFrom(this.bdID, scratchPtr);
 			}
 			this.vx = x;
 			this.vy = y;
@@ -2993,7 +2990,10 @@ async function q5playPreSetup(q) {
 
 		__setVel(x, y) {
 			if (this._physicsEnabled) {
-				b2Body_SetLinearVelocity(this.bdID, TEMP_VEC.Set(x, y));
+				const f64 = getScratchF64();
+				f64[scratchIndex] = x;
+				f64[scratchIndex + 1] = y;
+				b2Body_SetLinearVelocityFrom(this.bdID, scratchPtr);
 			}
 			this.vx = x;
 			this.vy = y;
@@ -3318,52 +3318,58 @@ async function q5playPreSetup(q) {
 			}
 		}
 
-		_args2Vec(x, y) {
+		_applyForce(x, y, pointX, pointY, count, scaled) {
+			if (typeof x == 'number' && (count == 1 || typeof y != 'number')) {
+				pointY = pointX;
+				pointX = y;
+				y = $.sin(this._bearing) * x;
+				x = $.cos(this._bearing) * x;
+			} else if (count == 2 && typeof y != 'number') {
+				pointX = y;
+				y = undefined;
+			}
 			if (Array.isArray(x)) {
-				return { x: x[0], y: x[1] };
-			} else if (typeof x == 'object') {
-				y = x.y;
-				x = x.x;
+				y = x[1];
+				x = x[0];
+			} else {
+				if (typeof x == 'object') {
+					y = x.y;
+					x = x.x;
+				}
+				x = x || 0;
+				y = y || 0;
 			}
-			return { x: x || 0, y: y || 0 };
+			const hasPoint = pointX !== undefined;
+			if (hasPoint) {
+				if (Array.isArray(pointX)) {
+					pointY = pointX[1];
+					pointX = pointX[0];
+				} else {
+					if (typeof pointX == 'object') {
+						pointY = pointX.y;
+						pointX = pointX.x;
+					}
+					pointX = pointX || 0;
+					pointY = pointY || 0;
+				}
+			}
+			const mass = scaled ? this.mass : 1;
+			const f64 = getScratchF64();
+			f64[scratchIndex] = x * mass;
+			f64[scratchIndex + 1] = y * mass;
+			if (hasPoint) {
+				f64[scratchIndex + 2] = pointX / meterSize;
+				f64[scratchIndex + 3] = pointY / meterSize;
+				b2Body_ApplyForceFrom(this.bdID, scratchPtr, true);
+			} else b2Body_ApplyForceToCenterFrom(this.bdID, scratchPtr, true);
 		}
 
-		_parseForceArgs() {
-			let args = [...arguments];
-			if (typeof args[0] == 'number' && (args.length == 1 || typeof args[1] != 'number')) {
-				args[3] = args[2];
-				args[2] = args[1];
-				args[1] = $.sin(this._bearing) * args[0];
-				args[0] = $.cos(this._bearing) * args[0];
-			} else if (args.length == 2 && typeof args[1] != 'number') {
-				args[2] = args[1];
-				args[1] = undefined;
-			}
-			const v = this._args2Vec(args[0], args[1]),
-				o = {};
-			o.forceVector = FORCE_VEC.Set(v.x, v.y);
-			if (args[2] !== undefined) {
-				o.poa = this._args2Vec(args[2], args[3]);
-				o.poa = scaleTo(o.poa.x, o.poa.y);
-			}
-			return o;
+		applyForce(x, y, pointX, pointY) {
+			this._applyForce(x, y, pointX, pointY, arguments.length, false);
 		}
 
-		applyForce(amount, origin) {
-			let { forceVector, poa } = this._parseForceArgs(...arguments);
-			if (!poa) b2Body_ApplyForceToCenter(this.bdID, forceVector, true);
-			else b2Body_ApplyForce(this.bdID, forceVector, poa, true);
-		}
-
-		applyForceScaled(amount, origin) {
-			let { forceVector, poa } = this._parseForceArgs(...arguments);
-
-			let mass = this.mass;
-			forceVector.x *= mass;
-			forceVector.y *= mass;
-
-			if (!poa) b2Body_ApplyForceToCenter(this.bdID, forceVector, true);
-			else b2Body_ApplyForce(this.bdID, forceVector, poa, true);
+		applyForceScaled(x, y, pointX, pointY) {
+			this._applyForce(x, y, pointX, pointY, arguments.length, true);
 		}
 
 		attractTo(x, y, force) {
@@ -3386,8 +3392,10 @@ async function q5playPreSetup(q) {
 
 			let percent = (force || 1) / c;
 
-			let forceVector = FORCE_VEC.Set(b * percent, a * percent);
-			b2Body_ApplyForceToCenter(this.bdID, forceVector, true);
+			const f64 = getScratchF64();
+			f64[scratchIndex] = b * percent;
+			f64[scratchIndex + 1] = a * percent;
+			b2Body_ApplyForceToCenterFrom(this.bdID, scratchPtr, true);
 		}
 
 		repelFrom(x, y, force) {
@@ -3410,9 +3418,35 @@ async function q5playPreSetup(q) {
 		}
 
 		applyWind(strength, angle, drag = 0, lift = 0) {
-			const wind = WIND_VEC.Set(strength * $.cos(angle), strength * $.sin(angle));
+			const f64 = getScratchF64();
+			f64[scratchIndex] = strength * $.cos(angle);
+			f64[scratchIndex + 1] = strength * $.sin(angle);
+			f64[scratchIndex + 2] = drag;
+			f64[scratchIndex + 3] = lift;
 			for (let shape of this._shapes) {
-				b2Shape_ApplyWind(shape.id, wind, drag, lift, true);
+				b2Shape_ApplyWindFrom(shape.id, scratchPtr, true);
+			}
+		}
+
+		applyBuoyancy(fluidPosition, fluidNormal, fluidVelocity, angularDrag = 0.5, linearDrag = 0.5, density = 1) {
+			const normalX = fluidNormal ? (fluidNormal.x ?? fluidNormal[0]) : 0;
+			const normalY = fluidNormal ? (fluidNormal.y ?? fluidNormal[1]) : -1;
+			const surfaceX = fluidPosition.x ?? fluidPosition[0];
+			const surfaceY = fluidPosition.y ?? fluidPosition[1];
+			const velocityX = fluidVelocity ? (fluidVelocity.x ?? fluidVelocity[0]) : 0;
+			const velocityY = fluidVelocity ? (fluidVelocity.y ?? fluidVelocity[1]) : 0;
+			const f64 = getScratchF64();
+			f64[scratchIndex] = normalX;
+			f64[scratchIndex + 1] = normalY;
+			f64[scratchIndex + 2] = surfaceX / meterSize;
+			f64[scratchIndex + 3] = surfaceY / meterSize;
+			f64[scratchIndex + 4] = density;
+			f64[scratchIndex + 5] = velocityX;
+			f64[scratchIndex + 6] = velocityY;
+			f64[scratchIndex + 7] = linearDrag;
+			f64[scratchIndex + 8] = angularDrag;
+			for (let shape of this._shapes) {
+				b2Shape_ApplyBuoyancyFrom(shape.id, scratchPtr, true);
 			}
 		}
 
@@ -3656,7 +3690,10 @@ async function q5playPreSetup(q) {
 				fy *= scale;
 			}
 
-			b2Body_ApplyForceToCenter(this.bdID, FORCE_VEC.Set(fx, fy), true);
+			const f64 = getScratchF64();
+			f64[scratchIndex] = fx;
+			f64[scratchIndex + 1] = fy;
+			b2Body_ApplyForceToCenterFrom(this.bdID, scratchPtr, true);
 		}
 
 		applyOrbit(rate = 1, maxForce = 20) {
@@ -5687,11 +5724,21 @@ async function q5playPreSetup(q) {
 		}
 
 		applyWind(strength, angle, drag = 0, lift = 0) {
-			const wind = WIND_VEC.Set(strength * $.cos(angle), strength * $.sin(angle));
+			const f64 = getScratchF64();
+			f64[scratchIndex] = strength * $.cos(angle);
+			f64[scratchIndex + 1] = strength * $.sin(angle);
+			f64[scratchIndex + 2] = drag;
+			f64[scratchIndex + 3] = lift;
 			for (let s of this) {
 				for (let shape of s._shapes) {
-					b2Shape_ApplyWind(shape.id, wind, drag, lift, true);
+					b2Shape_ApplyWindFrom(shape.id, scratchPtr, true);
 				}
+			}
+		}
+
+		applyBuoyancy(fluidPosition, fluidNormal, fluidVelocity, angularDrag, linearDrag, density) {
+			for (let s of this) {
+				s.applyBuoyancy(fluidPosition, fluidNormal, fluidVelocity, angularDrag, linearDrag, density);
 			}
 		}
 
@@ -6381,6 +6428,48 @@ async function q5playPreSetup(q) {
 		}
 	}
 
+	const DEBUG_INFO_FIELDS = [
+		'bodyCount',
+		'shapeCount',
+		'contactCount',
+		'jointCount',
+		'islandCount',
+		'stackUsed',
+		'staticTreeHeight',
+		'treeHeight',
+		'byteCount',
+		'taskCount',
+		'enqueueCount',
+		'awakeContactCount',
+		'recycledContactCount'
+	];
+
+	const PROFILE_FIELDS = [
+		'step',
+		'pairs',
+		'collide',
+		'solve',
+		'solverSetup',
+		'constraints',
+		'prepareConstraints',
+		'integrateVelocities',
+		'warmStart',
+		'solveImpulses',
+		'integratePositions',
+		'relaxImpulses',
+		'restitution',
+		'storeImpulses',
+		'splitIslands',
+		'transforms',
+		'sensorHits',
+		'jointEvents',
+		'hitEvents',
+		'refit',
+		'bullets',
+		'sleepIslands',
+		'sensors'
+	];
+
 	const World = class {
 		constructor() {
 			this.mod = {};
@@ -6625,23 +6714,12 @@ async function q5playPreSetup(q) {
 		get debugInfo() {
 			const counters = b2World_GetCounters(wID);
 			try {
+				const debugInfo = {};
+				for (const field of DEBUG_INFO_FIELDS) debugInfo[field] = counters[field];
 				const colorCounts = Array.from({ length: Box2D.B2_GRAPH_COLOR_COUNT }, (_, i) => counters.GetColorCount(i));
-				return {
-					bodyCount: counters.bodyCount,
-					shapeCount: counters.shapeCount,
-					contactCount: counters.contactCount,
-					jointCount: counters.jointCount,
-					islandCount: counters.islandCount,
-					stackUsed: counters.stackUsed,
-					staticTreeHeight: counters.staticTreeHeight,
-					treeHeight: counters.treeHeight,
-					byteCount: counters.byteCount,
-					taskCount: counters.taskCount,
-					awakeContactCount: counters.awakeContactCount,
-					recycledContactCount: counters.recycledContactCount,
-					colorCounts,
-					GetColorCount: (index) => colorCounts[index] ?? 0
-				};
+				debugInfo.colorCounts = colorCounts;
+				debugInfo.GetColorCount = (index) => colorCounts[index] ?? 0;
+				return debugInfo;
 			} finally {
 				counters.delete();
 			}
@@ -6670,33 +6748,11 @@ async function q5playPreSetup(q) {
 		}
 
 		get profile() {
-			const profile = b2World_GetProfile();
+			const profile = b2World_GetProfile(wID);
 			try {
-				return {
-					step: profile.step,
-					pairs: profile.pairs,
-					collide: profile.collide,
-					solve: profile.solve,
-					solverSetup: profile.solverSetup,
-					constraints: profile.constraints,
-					prepareConstraints: profile.prepareConstraints,
-					integrateVelocities: profile.integrateVelocities,
-					warmStart: profile.warmStart,
-					solveImpulses: profile.solveImpulses,
-					integratePositions: profile.integratePositions,
-					relaxImpulses: profile.relaxImpulses,
-					restitution: profile.restitution,
-					storeImpulses: profile.storeImpulses,
-					splitIslands: profile.splitIslands,
-					transforms: profile.transforms,
-					sensorHits: profile.sensorHits,
-					jointEvents: profile.jointEvents,
-					hitEvents: profile.hitEvents,
-					refit: profile.refit,
-					bullets: profile.bullets,
-					sleepIslands: profile.sleepIslands,
-					sensors: profile.sensors
-				};
+				const snapshot = {};
+				for (const field of PROFILE_FIELDS) snapshot[field] = profile[field];
+				return snapshot;
 			} finally {
 				profile.delete();
 			}
@@ -6748,8 +6804,6 @@ async function q5playPreSetup(q) {
 				NULL_FILTER.delete();
 				SCALE_VEC.delete();
 				TEMP_VEC.delete();
-				FORCE_VEC.delete();
-				WIND_VEC.delete();
 				CAST_TRANSLATION.delete();
 				TEMP_ROT.delete();
 			}
@@ -9876,11 +9930,12 @@ async function q5playPreSetup(q) {
 		for (let cmd of shapeStack) {
 			const s = cmd.sprite,
 				isSensor = cmd.isSensor,
-				isFirstShape = cmd.isFirstShape;
+				isFirstShape = cmd.isFirstShape,
+				drawNormally = !s.debug || (!isSensor && !s._hasImagery && !s._userDefinedDraw);
 
 			s._cameraActiveWhenDrawn = true;
 
-			if (!s.debug) {
+			if (drawNormally) {
 				$.fill(s.fill);
 				if (s.stroke) {
 					$.stroke(s.stroke);
@@ -9961,7 +10016,7 @@ async function q5playPreSetup(q) {
 			}
 			// draw a triangle at the shape's center to indicate rotation
 			if (s.debug && cmd.type < 5 && !s._hasCapsuleChain) {
-				$._setFillIdx($._getStrokeIdx());
+				$.fill(isSensor ? debugYellow : debugGreen);
 				$._doFill();
 				$.noStroke();
 				if (isFirstShape || isSensor) {
@@ -9988,7 +10043,7 @@ async function q5playPreSetup(q) {
 				$._doStroke();
 			}
 
-			if (!s.debug && s.text !== undefined) {
+			if (drawNormally && !isSensor && s.text !== undefined) {
 				$.fill(s._textFill);
 				if (s._textStrokeWeight) {
 					$.strokeWeight(s._textStrokeWeight);

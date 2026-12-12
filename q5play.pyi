@@ -1686,6 +1686,20 @@ class Sprite(Visual):
         """
         ...
 
+    def applyBuoyancy(self, fluidPosition: list[float] | Vector | _HasXY, fluidNormal: list[float] | Vector | _HasXY = ..., fluidVelocity: list[float] | Vector | _HasXY = ..., angularDrag: float = ..., linearDrag: float = ..., density: float = ...) -> None:
+        """
+        Applies buoyancy to the sprite's colliders.
+
+        Args:
+            fluidPosition: point on the fluid surface
+            fluidNormal: unit surface normal pointing out of the fluid; defaults to [0, -1] (up)
+            fluidVelocity: fluid velocity; defaults to [0, 0]
+            angularDrag: angular drag coefficient in 1/s; defaults to 0.5
+            linearDrag: linear drag coefficient in 1/s; defaults to 0.5
+            density: fluid density; defaults to 1
+        """
+        ...
+
     @overload
     def attractTo(self, x: float, y: float, force: float = ...) -> None:
         """
@@ -3067,6 +3081,20 @@ class Group(Visuals[Sprite]):
         """Applies wind to the group."""
         ...
 
+    def applyBuoyancy(self, fluidPosition: list[float] | Vector | _HasXY, fluidNormal: list[float] | Vector | _HasXY = ..., fluidVelocity: list[float] | Vector | _HasXY = ..., angularDrag: float = ..., linearDrag: float = ..., density: float = ...) -> None:
+        """
+        Applies buoyancy to each sprite's colliders.
+
+        Args:
+            fluidPosition: point on the fluid surface in q5play coordinates
+            fluidNormal: unit surface normal pointing out of the fluid; defaults to up
+            fluidVelocity: fluid velocity; defaults to zero
+            angularDrag: angular drag coefficient in 1/s; defaults to 0.5
+            linearDrag: linear drag coefficient in 1/s; defaults to 0.5
+            density: fluid density; defaults to 1
+        """
+        ...
+
     @overload
     def attractTo(self, x: float, y: float, force: float = ...) -> None:
         """
@@ -3696,8 +3724,11 @@ class World:
     def hitThreshold(self, val: float) -> None: ...
 
     @property
-    def profile(self) -> Any:
-        """Box2D world performance profile data."""
+    def profile(self) -> dict[str, Any]:
+        """
+        Returns a plain-object snapshot of Box2D world performance profile data.
+        Changing the returned object does not affect the physics world.
+        """
         ...
 
     @property

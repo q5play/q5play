@@ -1443,6 +1443,24 @@ declare global {
 		applyWind(strength: number, angle: number, drag?: number, lift?: number): void;
 
 		/**
+		 * Applies buoyancy to the sprite's colliders.
+		 * @param fluidPosition point on the fluid surface
+		 * @param fluidNormal unit surface normal pointing out of the fluid; defaults to [0, -1] (up)
+		 * @param fluidVelocity fluid velocity; defaults to [0, 0]
+		 * @param angularDrag angular drag coefficient in 1/s; defaults to 0.5
+		 * @param linearDrag linear drag coefficient in 1/s; defaults to 0.5
+		 * @param density fluid density; defaults to 1
+		 */
+		applyBuoyancy(
+			fluidPosition: number[] | { x: number; y: number },
+			fluidNormal?: number[] | { x: number; y: number },
+			fluidVelocity?: number[] | { x: number; y: number },
+			angularDrag?: number,
+			linearDrag?: number,
+			density?: number
+		): void;
+
+		/**
 		 * Applies a force to the sprite's center of mass attracting it to
 		 * the given position.
 		 * @param x x coordinate
@@ -2722,6 +2740,24 @@ declare global {
 		applyWind(speed: number, angle: number, drag?: number, lift?: number): void;
 
 		/**
+		 * Applies buoyancy to each sprite's colliders.
+		 * @param fluidPosition point on the fluid surface in q5play coordinates
+		 * @param fluidNormal unit surface normal pointing out of the fluid; defaults to up
+		 * @param fluidVelocity fluid velocity; defaults to zero
+		 * @param angularDrag angular drag coefficient in 1/s; defaults to 0.5
+		 * @param linearDrag linear drag coefficient in 1/s; defaults to 0.5
+		 * @param density fluid density; defaults to 1
+		 */
+		applyBuoyancy(
+			fluidPosition: number[] | { x: number; y: number },
+			fluidNormal?: number[] | { x: number; y: number },
+			fluidVelocity?: number[] | { x: number; y: number },
+			angularDrag?: number,
+			linearDrag?: number,
+			density?: number
+		): void;
+
+		/**
 		 * Applies a force to the group's center of mass attracting it to
 		 * the given position.
 		 */
@@ -3182,10 +3218,35 @@ declare global {
 		set hitThreshold(val: number);
 
 		/**
-		 * Box2D world performance profile data.
+		 * Returns a plain-object snapshot of Box2D world performance profile data.
+		 * Changing the returned object does not affect the physics world.
 		 * @readonly
 		 */
-		get profile(): any;
+		get profile(): {
+			step: number;
+			pairs: number;
+			collide: number;
+			solve: number;
+			solverSetup: number;
+			constraints: number;
+			prepareConstraints: number;
+			integrateVelocities: number;
+			warmStart: number;
+			solveImpulses: number;
+			integratePositions: number;
+			relaxImpulses: number;
+			restitution: number;
+			storeImpulses: number;
+			splitIslands: number;
+			transforms: number;
+			sensorHits: number;
+			jointEvents: number;
+			hitEvents: number;
+			refit: number;
+			bullets: number;
+			sleepIslands: number;
+			sensors: number;
+		};
 
 		/**
 		 * Box2D world counter/statistics data.
